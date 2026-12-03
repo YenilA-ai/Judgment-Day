@@ -3,6 +3,7 @@ import tkinter as tk
 from environment import GridEnvironment
 from human_agents import JohnConnor
 from t800_guardian import T800Guardian
+from t1000_adversarial import T1000Adversarial
 
 
 class TestThreat:
@@ -18,7 +19,7 @@ class SimulationApp:
         "white": "#FFFFFF", "blue": "#6FA8DC",
         "green": "#77BFA3", "good": "#43B581",
         "warning": "#E5A83B", "danger": "#E74C3C",
-        "john": "#39B6E8", "guardian": "#A78BFA",
+        "john": "#39B6E8", "guardian": "#A78BFA", "t1000": "#E74C3C",
     }
 
     def __init__(self, root):
@@ -30,8 +31,10 @@ class SimulationApp:
 
         self.cell_size = 28
         self.reset_agents()
+        self.guardian_recharging = False
         self.running = False
         self.after_id = None
+        self.outcome = None
         self.last_action = "Simulation ready"
 
         self.build_interface()
@@ -40,6 +43,8 @@ class SimulationApp:
             "Simulation environment initialised.",
             "John Connor entered the environment.",
             "T-800 Guardian activated.",
+            "T-1000 Adversary activated.",
+            "T-1000 can create temporary liquid-metal duplicates. D markers are decoys.",
         ):
             self.add_log(message)
 
@@ -47,8 +52,9 @@ class SimulationApp:
         self.environment = GridEnvironment(cell_size=self.cell_size)
         self.john = JohnConnor(self.environment)
         self.guardian = T800Guardian(self.environment, self.john)
-        self.threat_position = None
-        self.test_threat = None
+        self.t1000 = T1000Adversarial(
+            self.environment, self.john, self.guardian
+        )
 
     def frame(self, parent, color=None, **kwargs):
         return tk.Frame(parent, bg=color or self.COLORS["panel"], **kwargs)
@@ -90,6 +96,7 @@ class SimulationApp:
         side.pack_propagate(False)
         self.create_agent_panel(side)
         self.create_guardian_panel(side)
+        self.create_t1000_panel(side)
         self.create_control_panel(side)
         self.create_log_panel(side)
         self.build_footer()
@@ -125,7 +132,7 @@ class SimulationApp:
             ("Ground", "#D9E2D0"), ("Road", "#777777"), ("Building", "#455A64"),
             ("Restricted", "#C65D5D"), ("Hazard", "#E5A83B"), ("Safe zone", "#77BFA3"),
             ("John Connor", self.COLORS["john"]),
-            ("T-800 Guardian", self.COLORS["guardian"]), ("Test threat", self.COLORS["danger"]),
+            ("T-800 Guardian", self.COLORS["guardian"]), ("T-1000 Adversary", self.COLORS["t1000"]),
         ]
         grid = self.frame(panel)
         grid.pack(fill="x")
@@ -170,15 +177,31 @@ class SimulationApp:
         self.create_progress(panel, "guardian_health_canvas")
         self.create_value_label(panel, "energy_label", "Energy: 100 / 100", pady=(8, 3))
         self.create_progress(panel, "energy_canvas")
-        self.create_value_label(panel, "guardian_state_label", "Action: Following", color="guardian", bold=True,
-                                pady=(8, 3))
+        self.create_value_label(panel, "guardian_state_label", "Action: Following", color="guardian", bold=True, pady=(8, 3))
         for attr, text in (
-                ("protection_label", "Protection: Guarding"),
-                ("guardian_position_label", "Position: (10, 3)"),
-                ("guardian_distance_label", "Distance travelled: 0"),
-                ("guardian_threat_label", "Detected agents: 0"),
+            ("protection_label", "Protection: Guarding"),
+            ("guardian_position_label", "Position: (10, 3)"),
+            ("guardian_distance_label", "Distance travelled: 0"),
+            ("guardian_threat_label", "Detected agents: 0"),
         ):
             self.create_value_label(panel, attr, text)
+
+    def create_t1000_panel(self, parent):
+        panel = self.section(parent, "ADVERSARIAL AGENT", color="danger", pady=8)
+        self.label(panel, "T-1000 ADVERSARY", color="white", size=15, bold=True).pack(
+            anchor="w", pady=(4, 2)
+        )
+        self.create_value_label(panel, "t1000_health_label", "Health: 120 / 120", pady=(4, 2))
+        self.create_progress(panel, "t1000_health_canvas")
+        self.create_value_label(panel, "t1000_state_label", "Action: Searching", color="danger", bold=True, pady=(6, 2))
+        for attr, text in (
+            ("t1000_position_label", "Position: (2, 15)"),
+            ("t1000_distance_label", "Distance travelled: 0"),
+            ("t1000_detection_label", "Detected agents: 0"),
+            ("t1000_strategy_label", "Strategy: Exploring"),
+            ("t1000_abilities_label", "Abilities: Ready"),
+        ):
+            self.create_value_label(panel, attr, text, pady=1)
 
     def create_control_panel(self, parent):
         panel = self.section(parent, "SIMULATION CONTROLS", pady=10)
@@ -186,7 +209,7 @@ class SimulationApp:
             ("START", self.start_simulation, "#287A60"),
             ("PAUSE", self.pause_simulation, "#A56D35"),
             ("STEP", self.step_simulation, "#356A9A"),
-            ("TEST THREAT", self.toggle_threat, "#A94444"),
+            ("TOGGLE T-1000", self.toggle_t1000, "#A94444"),
             ("RESET", self.reset_simulation, "#566573"),
         )
         for title, command, color in buttons:
@@ -232,8 +255,24 @@ class SimulationApp:
             self.draw_agent(self.john.position, self.COLORS["john"], "J")
         if self.guardian.alive:
             self.draw_agent(self.guardian.position, self.COLORS["guardian"], "800")
-        if self.threat_position is not None:
-            self.draw_agent(self.threat_position, self.COLORS["danger"], "T")
+        if self.t1000.alive:
+            for duplicate_position in self.t1000.get_decoy_positions():
+                self.draw_agent(duplicate_position, "#AAB7B8", "D")
+            marker = "M" if self.t1000.camouflaged else "T"
+            marker_color = "#AAB7B8" if self.t1000.camouflaged else self.COLORS["t1000"]
+            self.draw_agent(self.t1000.position, marker_color, marker)
+        if self.outcome:
+            width = self.environment.columns * self.cell_size
+            height = self.environment.rows * self.cell_size
+            self.canvas.create_rectangle(
+                25, height // 2 - 42, width - 25, height // 2 + 42,
+                fill="#101820", outline="#FFFFFF", width=2
+            )
+            self.canvas.create_text(
+                width // 2, height // 2, text=self.outcome,
+                fill="#43B581" if self.outcome == "JOHN IS SAFE" else "#E74C3C",
+                font=("Arial", 20, "bold")
+            )
 
     @staticmethod
     def health_color(value, high, medium):
@@ -277,7 +316,10 @@ class SimulationApp:
         )
         self.draw_bar(self.guardian_health_canvas, guardian.health, guardian.max_health,
                       self.health_color(guardian.health, 75, 30))
-        self.energy_label.config(text=f"Energy: {guardian.energy} / {guardian.max_energy}")
+        energy_text = f"Energy: {guardian.energy} / {guardian.max_energy}"
+        if self.guardian_recharging:
+            energy_text += " (Recharging)"
+        self.energy_label.config(text=energy_text)
         self.draw_bar(self.energy_canvas, guardian.energy, guardian.max_energy, "#6FA8DC")
         self.guardian_state_label.config(
             text=f"Action: {self.display_state(guardian.action_state)}",
@@ -295,52 +337,201 @@ class SimulationApp:
             text=f"Detected agents: {len(guardian.detected_agents)}"
         )
 
-        if self.running:
+        t1000 = self.t1000
+        self.t1000_health_label.config(
+            text=f"Health: {t1000.health} / {t1000.max_health}"
+        )
+        self.draw_bar(
+            self.t1000_health_canvas, t1000.health, t1000.max_health,
+            self.health_color(t1000.health, 60, 25),
+        )
+        self.t1000_state_label.config(
+            text=f"Action: {self.display_state(t1000.action_state)}",
+            fg="#E74C3C" if t1000.alive else "#777777",
+        )
+        self.t1000_position_label.config(text=f"Position: {t1000.position}")
+        self.t1000_distance_label.config(
+            text=f"Distance travelled: {t1000.distance_travelled}"
+        )
+        self.t1000_detection_label.config(
+            text=f"Detected agents: {len(t1000.detected_agents)}"
+        )
+        self.t1000_strategy_label.config(
+            text=f"Strategy: {self.display_state(t1000.strategy_state)}"
+        )
+        if t1000.camouflaged:
+            camouflage_status = f"Mimicry: Active ({t1000.camouflage_turns_remaining})"
+        elif t1000.camouflage_cooldown > 0:
+            camouflage_status = f"Mimicry cooldown: {t1000.camouflage_cooldown}"
+        else:
+            camouflage_status = "Mimicry: Ready"
+        burst_status = "Speed burst: Ready" if t1000.speed_burst_cooldown == 0 else f"Speed burst cooldown: {t1000.speed_burst_cooldown}"
+        regen_status = "Regenerating" if t1000.health < t1000.max_health else "Regeneration: Full"
+        if t1000.duplicate_turns_remaining > 0:
+            duplicate_status = f"Duplicates: Active ({t1000.duplicate_turns_remaining})"
+        elif t1000.duplication_cooldown > 0:
+            duplicate_status = f"Duplicates cooldown: {t1000.duplication_cooldown}"
+        else:
+            duplicate_status = "Duplicates: Ready"
+        self.t1000_abilities_label.config(
+            text=(
+                f"Abilities: {camouflage_status} | {burst_status} | "
+                f"{regen_status} | {duplicate_status}"
+            )
+        )
+
+        if self.outcome:
+            status, color = self.outcome, "#E74C3C" if self.outcome.startswith("YOU FAILED") else "#43B581"
+        elif self.running:
             status, color = "RUNNING", "#43B581"
         elif not john.alive:
             status, color = "JOHN ELIMINATED", "#E74C3C"
         elif not guardian.alive:
             status, color = "GUARDIAN ELIMINATED", "#E74C3C"
+        elif not self.t1000.alive:
+            status, color = "T-1000 DEACTIVATED", "#E5A83B"
         else:
             status, color = "PAUSED", "#77BFA3"
         self.footer_status.config(text=status, fg=color)
 
-    def step_simulation(self):
-        if not self.john.alive:
-            self.add_log("John Connor is eliminated.")
+    def show_outcome(self, message):
+        if self.outcome is not None:
             return
-        if not self.guardian.alive:
-            self.add_log("T-800 Guardian is eliminated.")
+        self.outcome = message
+        self.running = False
+        if self.after_id is not None:
+            self.root.after_cancel(self.after_id)
+            self.after_id = None
+        self.add_log(message)
+        self.update_display()
 
-        john_action = self.john.update(self.threat_position)
-        guardian_action = self.guardian.update(self.test_threat)
-        self.last_action = f"John: {john_action}, T-800: {guardian_action}"
+    def check_outcome(self):
+        if not self.john.alive or not self.guardian.alive:
+            self.show_outcome("YOU FAILED, TRY AGAIN")
+            return True
 
-        john_messages = {
+        if not self.t1000.alive:
+            self.show_outcome("JOHN IS SAFE")
+            return True
+
+        john_is_in_safe_zone = (
+            self.environment.get_terrain(*self.john.position) == "safe"
+        )
+        john_detected, _ = self.t1000.perceive()
+        if john_is_in_safe_zone and not john_detected:
+            self.show_outcome("JOHN IS SAFE")
+            return True
+
+        return False
+
+    def resolve_combat(self):
+        if not self.guardian.alive or not self.t1000.alive:
+            return
+
+        distance = abs(self.guardian.position[0] - self.t1000.position[0]) + abs(
+            self.guardian.position[1] - self.t1000.position[1]
+        )
+        if distance > 1:
+            return
+
+        if not self.guardian_recharging and self.guardian.energy > 0:
+            self.t1000.take_damage(20)
+            self.guardian.energy = max(0, self.guardian.energy - 5)
+            self.guardian.action_state = "attacking"
+            self.add_log("T-800 attacks the T-1000. T-1000 loses 20 health.")
+
+        if self.t1000.alive:
+            damage, morphing = self.t1000.use_morphing_strike()
+            self.guardian.take_damage(damage)
+            if morphing:
+                self.add_log(
+                    f"T-1000 uses a morphing strike. T-800 loses {damage} health."
+                )
+            else:
+                self.add_log(
+                    f"T-1000 counterattacks the T-800. T-800 loses {damage} health."
+                )
+
+    def step_simulation(self):
+        if self.outcome is not None:
+            return
+
+        if not self.john.alive or not self.guardian.alive:
+            self.check_outcome()
+            return
+
+        t1000_action = self.t1000.update() if self.t1000.alive else "eliminated"
+        john_threat = None
+        if self.t1000.alive:
+            visible_threats = self.t1000.get_decoy_positions()
+            if not self.t1000.camouflaged:
+                visible_threats.append(self.t1000.position)
+            if visible_threats:
+                john_threat = min(
+                    visible_threats,
+                    key=lambda position: (
+                        abs(self.john.position[0] - position[0])
+                        + abs(self.john.position[1] - position[1])
+                    ),
+                )
+        john_action = self.john.update(john_threat)
+
+        guardian_action = "recharging"
+        if self.guardian.alive:
+            if self.guardian.energy <= 0 or self.guardian_recharging:
+                if not self.guardian_recharging:
+                    self.guardian_recharging = True
+                    self.guardian.action_state = "recharging"
+                    self.add_log("T-800 is recharging. It will remain in place until fully charged.")
+
+                self.guardian.action_state = "recharging"
+                self.guardian.recharge_energy(10)
+                guardian_action = "recharging"
+
+                if self.guardian.energy >= self.guardian.max_energy:
+                    self.guardian.energy = self.guardian.max_energy
+                    self.guardian_recharging = False
+                    self.guardian.action_state = "ready"
+                    self.add_log("T-800 energy is fully restored. It is tracking John again.")
+            else:
+                guardian_action = self.guardian.update(
+                    self.t1000 if self.t1000.alive else None
+                )
+
+        self.resolve_combat()
+
+        messages = {
+            "searching": "T-1000 is searching the environment for John.",
+            "pursuing": "T-1000 is pursuing John Connor.",
+            "flanking": "T-1000 is changing its route around the guardian.",
+            "replanning": "T-1000 is selecting an alternative route.",
+            "attacking": "T-1000 is attacking John Connor.",
+            "camouflaged": "T-1000 is using mimicry camouflage while pursuing John.",
+            "speed_burst": "T-1000 uses a liquid-metal speed burst.",
+            "waiting": "T-1000 is waiting for a reachable route.",
+            "recharging": "T-800 is recharging and staying in its current position.",
+            "eliminated": "T-1000 has been eliminated.",
+            "target_eliminated": "T-1000 has lost its target.",
             "moving_to_safety": "John moved towards the safe zone.",
             "evading_threat": "John changed position to evade the threat.",
-            "waiting": "John is waiting for a safe route.",
             "no_safe_escape": "John could not find a safe escape.",
-            "movement_blocked": "John's movement was blocked.",
-            "eliminated": "John Connor has been eliminated.",
-        }
-        guardian_messages = {
             "following": "T-800 is following John Connor.",
             "protecting": "T-800 is positioning itself to protect John.",
             "intercepting": "T-800 is attempting to intercept the threat.",
             "holding_position": "T-800 is holding its protective position.",
-            "waiting": "T-800 is waiting for a suitable movement.",
             "no_path": "T-800 could not find a path to its target.",
-            "movement_blocked": "T-800 movement was blocked.",
-            "eliminated": "T-800 Guardian has been eliminated.",
             "john_eliminated": "T-800 has lost its human protection target.",
         }
-        self.add_log(john_messages.get(john_action, john_action))
-        self.add_log(guardian_messages.get(guardian_action, guardian_action))
+        for action in (t1000_action, john_action, guardian_action):
+            self.add_log(messages.get(action, action))
+        for ability_event in self.t1000.ability_events:
+            self.add_log(ability_event)
+
         self.update_display()
+        self.check_outcome()
 
     def start_simulation(self):
-        if not self.john.alive or not self.guardian.alive or self.running:
+        if self.outcome is not None or not self.john.alive or not self.guardian.alive or not self.t1000.alive or self.running:
             return
         self.running = True
         self.update_display()
@@ -352,7 +543,7 @@ class SimulationApp:
         if not self.running:
             return
         self.step_simulation()
-        if self.running and self.john.alive and self.guardian.alive:
+        if self.running and self.outcome is None and self.john.alive and self.guardian.alive and self.t1000.alive:
             self.after_id = self.root.after(700, self.auto_step)
         else:
             self.running = False
@@ -367,15 +558,17 @@ class SimulationApp:
             self.add_log("Simulation paused.")
             self.update_display()
 
-    def toggle_threat(self):
-        if self.threat_position is None:
-            self.threat_position = (10, 4)
-            self.test_threat = TestThreat(self.threat_position)
-            self.add_log("Test threat activated.")
+    def toggle_t1000(self):
+        self.pause_simulation()
+        self.t1000.alive = not self.t1000.alive
+        if self.t1000.alive:
+            self.t1000 = T1000Adversarial(
+                self.environment, self.john, self.guardian
+            )
+            self.add_log("T-1000 adversary activated.")
         else:
-            self.threat_position = None
-            self.test_threat = None
-            self.add_log("Test threat deactivated.")
+            self.t1000.action_state = "deactivated"
+            self.add_log("T-1000 adversary deactivated.")
         self.update_display()
 
     def reset_simulation(self):
@@ -384,22 +577,27 @@ class SimulationApp:
             self.root.after_cancel(self.after_id)
             self.after_id = None
         self.reset_agents()
+        self.guardian_recharging = False
+        self.outcome = None
         self.last_action = "Simulation reset"
         self.event_log.configure(state="normal")
         self.event_log.delete("1.0", "end")
         self.event_log.configure(state="disabled")
         for message in (
-                "Simulation reset.",
-                "John Connor returned to his starting position.",
-                "T-800 Guardian reactivated.",
+            "Simulation reset.",
+            "John Connor returned to his starting position.",
+            "T-800 Guardian reactivated.",
+            "T-1000 Adversary reactivated.",
         ):
             self.add_log(message)
         self.update_display()
+
 
 def main():
     root = tk.Tk()
     SimulationApp(root)
     root.mainloop()
+
 
 if __name__ == "__main__":
     main()

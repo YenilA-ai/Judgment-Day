@@ -92,7 +92,10 @@ class JohnConnor:
             hazard_penalty = 2 if terrain == "hazard" else 0
 
             safe_path = self.find_path_from(position)
-            safe_distance = len(safe_path) if safe_path else 100
+
+            safe_distance = (
+                len(safe_path) if safe_path is not None else 100
+            )
 
             previous_position_penalty = (
                 1 if position == self.last_position else 0
@@ -133,7 +136,7 @@ class JohnConnor:
                         (neighbour, path + [neighbour])
                     )
 
-        return []
+        return None
 
     def decide_action(self):
         if not self.alive:
