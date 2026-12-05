@@ -11,8 +11,8 @@ class T1000Adversarial:
         self.guardian = guardian
         self.position = start_position
 
-        self.health = 120
-        self.max_health = 120
+        self.health = 150
+        self.max_health = 150
         self.alive = True
 
         self.movement_capability = 1
@@ -552,13 +552,24 @@ class T1000Adversarial:
         return moved
 
     def activate_speed_burst(self, path):
-        if self.speed_burst_cooldown > 0 or len(path) < 2:
+        if (
+            not self.alive
+            or self.speed_burst_cooldown > 0
+            or len(path) < self.speed_burst_distance
+        ):
             return False
+
+        moved = self._move_along_path(
+            path,
+            self.speed_burst_distance
+        )
+        if moved == 0:
+            return False
+
         self.speed_burst_cooldown = self.speed_burst_cooldown_length
         self.ability_events.append(
             "T-1000 used a liquid-metal speed burst to close the distance."
         )
-        moved = self._move_along_path(path, self.speed_burst_distance)
         self.record_performance_metric("speed_burst_activations")
         self.record_performance_metric("speed_burst_cells_moved", moved)
         return True
@@ -641,8 +652,10 @@ class T1000Adversarial:
                 self.stuck_steps += 1
                 return "replanning"
 
-            # Normal pursuit advances one cell per simulation step.
-            # The speed-burst ability remains available as a separate action.
+            if self.activate_speed_burst(path):
+                self.action_state = "speed_burst"
+                return "speed_burst"
+
             if self.move(path[0]):
                 self.action_state = "pursuing"
                 return "pursuing"
