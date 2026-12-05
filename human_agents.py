@@ -171,20 +171,48 @@ class JohnConnor:
         return options
 
     def evaluate_safety_options(self):
-        safe_path = self.find_safe_path()
+        options = []
 
-        if safe_path:
+        for position in self.environment.get_neighbours(*self.position):
+            safe_path = self.find_path_from(position)
+
+            if safe_path is None:
+                continue
+
+            terrain = self.environment.get_terrain(*position)
+            hazard_penalty = 2 if terrain == "hazard" else 0
+            previous_position_penalty = (
+                1 if position == self.last_position else 0
+            )
+
+            safe_distance = len(safe_path)
+
+            score = (
+                    -safe_distance * 100
+                    - hazard_penalty * 1000
+                    - previous_position_penalty * 10
+            )
+
+            options.append({
+                "action": position,
+                "score": score,
+                "reason": (
+                    f"Move towards safety. "
+                    f"Remaining safe route: {safe_distance}, "
+                    f"hazard penalty: {hazard_penalty}, "
+                    f"previous position penalty: "
+                    f"{previous_position_penalty}"
+                )
+            })
+
+        if not options:
             return [{
-                "action": safe_path[0],
-                "score": 100,
-                "reason": "Move towards the nearest reachable safe zone"
+                "action": self.position,
+                "score": 0,
+                "reason": "No reachable safe route was found"
             }]
 
-        return [{
-            "action": self.position,
-            "score": 0,
-            "reason": "No reachable safe zone was found"
-        }]
+        return options
 
     def decide_action(self):
         if not self.alive:

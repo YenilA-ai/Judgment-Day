@@ -1,4 +1,5 @@
 import tkinter as tk
+import random
 
 from environment import GridEnvironment
 from human_agents import JohnConnor
@@ -35,7 +36,7 @@ class SimulationApp:
     PROGRESS_BAR_WIDTH = 350
 
     # MAP SETTINGS
-    MAP_CELL_SIZE = 34
+    MAP_CELL_SIZE = 26
 
     def __init__(self, root):
         self.root = root
@@ -52,6 +53,8 @@ class SimulationApp:
         self.reset_agents()
         self.guardian_recharging = False
         self.simulation_step = 0
+        self.hazard_trapped_turns = {"john": 0, "guardian": 0}
+        self.hazard_inside_previous = {"john": False, "guardian": False}
         self.decision_history = []
         self.running = False
         self.after_id = None
@@ -68,12 +71,61 @@ class SimulationApp:
         ):
             self.add_log(message)
 
+    def get_random_spawn_positions(self):
+        safe_zone_positions = [
+            (row, col)
+            for row in range(self.environment.rows)
+            for col in range(self.environment.columns)
+            if self.environment.get_terrain(row, col) == "safe"
+        ]
+
+        spawn_positions = [
+            (row, col)
+            for row in range(self.environment.rows)
+            for col in range(self.environment.columns)
+            if self.environment.is_walkable(row, col)
+            and self.environment.get_terrain(row, col) != "safe"
+            and all(
+                abs(row - safe_row) + abs(col - safe_col) >= 6
+                for safe_row, safe_col in safe_zone_positions
+            )
+        ]
+
+        random.shuffle(spawn_positions)
+        selected_positions = []
+
+        for position in spawn_positions:
+            if all(
+                abs(position[0] - chosen[0]) + abs(position[1] - chosen[1]) >= 5
+                for chosen in selected_positions
+            ):
+                selected_positions.append(position)
+
+                if len(selected_positions) == 3:
+                    return selected_positions
+
+        raise RuntimeError("Could not find three suitable agent spawn positions")
+
     def reset_agents(self):
         self.environment = GridEnvironment(cell_size=self.cell_size)
-        self.john = JohnConnor(self.environment)
-        self.guardian = T800Guardian(self.environment, self.john)
+        john_position, guardian_position, t1000_position = (
+            self.get_random_spawn_positions()
+        )
+
+        self.john = JohnConnor(
+            self.environment,
+            start_position=john_position
+        )
+        self.guardian = T800Guardian(
+            self.environment,
+            self.john,
+            start_position=guardian_position
+        )
         self.t1000 = T1000Adversarial(
-            self.environment, self.john, self.guardian
+            self.environment,
+            self.john,
+            self.guardian,
+            start_position=t1000_position
         )
 
     def frame(self, parent, color=None, **kwargs):
@@ -214,7 +266,7 @@ class SimulationApp:
         self.create_progress(panel, "health_canvas")
         self.create_value_label(panel, "state_label", "Behaviour: Seeking Safety", color="green", bold=True, pady=(8, 3))
         for attr, text in (
-            ("position_label", "Position: (10, 2)"),
+            ("position_label", "Position: Random"),
             ("distance_label", "Distance travelled: 0"),
             ("threat_label", "Threat: Not detected"),
         ):
@@ -232,7 +284,7 @@ class SimulationApp:
         self.create_value_label(panel, "guardian_state_label", "Action: Following", color="guardian", bold=True, pady=(8, 3))
         for attr, text in (
             ("protection_label", "Protection: Guarding"),
-            ("guardian_position_label", "Position: (10, 3)"),
+            ("guardian_position_label", "Position: Random"),
             ("guardian_distance_label", "Distance travelled: 0"),
             ("guardian_threat_label", "Detected agents: 0"),
         ):
@@ -247,7 +299,7 @@ class SimulationApp:
         self.create_progress(panel, "t1000_health_canvas")
         self.create_value_label(panel, "t1000_state_label", "Action: Searching", color="danger", bold=True, pady=(6, 2))
         for attr, text in (
-            ("t1000_position_label", "Position: (2, 15)"),
+            ("t1000_position_label", "Position: Random"),
             ("t1000_distance_label", "Distance travelled: 0"),
             ("t1000_detection_label", "Detected agents: 0"),
             ("t1000_strategy_label", "Strategy: Exploring"),
@@ -271,8 +323,9 @@ class SimulationApp:
             cards,
             "JOHN CONNOR\\nWaiting for decision",
             size=8,
-            wraplength=360,
-            justify="left"
+            wraplength=260,
+            justify="left",
+            anchor="nw"
         )
         self.john_decision_label.grid(
             row=0, column=0, sticky="nw", padx=(0, 12), pady=2
@@ -282,8 +335,9 @@ class SimulationApp:
             cards,
             "T-800 GUARDIAN\\nWaiting for decision",
             size=8,
-            wraplength=360,
-            justify="left"
+            wraplength=260,
+            justify="left",
+            anchor="nw"
         )
         self.guardian_decision_label.grid(
             row=0, column=1, sticky="nw", padx=12, pady=2
@@ -293,15 +347,29 @@ class SimulationApp:
             cards,
             "T-1000 ADVERSARY\\nWaiting for decision",
             size=8,
-            wraplength=360,
-            justify="left"
+            wraplength=260,
+            justify="left",
+            anchor="nw"
         )
         self.t1000_decision_label.grid(
             row=0, column=2, sticky="nw", padx=(12, 0), pady=2
         )
 
         for column in range(3):
-            cards.grid_columnconfigure(column, weight=1)
+            cards.grid_columnconfigure(
+                column,
+                weight=1,
+                uniform="decision_cards"
+            )
+
+        cards.bind("<Configure>", self.resize_decision_cards)
+
+    def resize_decision_cards(self, event):
+        card_width = max(170, (event.width // 3) - 28)
+
+        self.john_decision_label.configure(wraplength=card_width)
+        self.guardian_decision_label.configure(wraplength=card_width)
+        self.t1000_decision_label.configure(wraplength=card_width)
 
     def create_decision_history_panel(self, parent):
         panel = self.section(
@@ -540,6 +608,22 @@ class SimulationApp:
             marker = "M" if self.t1000.camouflaged else "T"
             marker_color = "#AAB7B8" if self.t1000.camouflaged else self.COLORS["t1000"]
             self.draw_agent(self.t1000.position, marker_color, marker)
+        trapped_status = []
+        if self.hazard_trapped_turns["john"] > 0:
+            trapped_status.append(f"JOHN TRAPPED: {self.hazard_trapped_turns['john']}")
+        if self.hazard_trapped_turns["guardian"] > 0:
+            trapped_status.append(f"T-800 TRAPPED: {self.hazard_trapped_turns['guardian']}")
+        if trapped_status:
+            width = self.environment.columns * self.cell_size
+            self.canvas.create_rectangle(
+                25, 18, width - 25, 62,
+                fill="#7B241C", outline="#F5B041", width=2
+            )
+            self.canvas.create_text(
+                width // 2, 40, text="  |  ".join(trapped_status),
+                fill="#FFFFFF", font=("Arial", 13, "bold")
+            )
+
         if self.outcome:
             width = self.environment.columns * self.cell_size
             height = self.environment.rows * self.cell_size
@@ -655,6 +739,8 @@ class SimulationApp:
 
         if self.outcome:
             status, color = self.outcome, "#E74C3C" if self.outcome.startswith("YOU FAILED") else "#43B581"
+        elif any(turns > 0 for turns in self.hazard_trapped_turns.values()):
+            status, color = "HAZARD TRAP ACTIVE", "#E74C3C"
         elif self.running:
             status, color = "RUNNING", "#43B581"
         elif not john.alive:
@@ -684,14 +770,17 @@ class SimulationApp:
             self.show_outcome("YOU FAILED, TRY AGAIN")
             return True
 
-        if not self.t1000.alive:
+        if not self.t1000.alive and self.t1000.health <= 0:
             self.show_outcome("JOHN IS SAFE")
             return True
 
         john_is_in_safe_zone = (
             self.environment.get_terrain(*self.john.position) == "safe"
         )
-        john_detected, _ = self.t1000.perceive()
+        john_detected = False
+        if self.t1000.alive:
+            john_detected, _ = self.t1000.perceive()
+
         if john_is_in_safe_zone and not john_detected:
             self.show_outcome("JOHN IS SAFE")
             return True
@@ -726,10 +815,84 @@ class SimulationApp:
                     f"T-1000 counterattacks the T-800. T-800 loses {damage} health."
                 )
 
+    def is_in_hazard(self, agent):
+        return (
+            agent.alive
+            and self.environment.get_terrain(*agent.position) == "hazard"
+        )
+
+    def process_agent_hazards(self):
+        """Apply individual hazard effects without freezing the whole simulation."""
+        trapped_at_start = {
+            "john": self.hazard_trapped_turns["john"] > 0,
+            "guardian": self.hazard_trapped_turns["guardian"] > 0,
+        }
+
+        if trapped_at_start["john"] and self.john.alive:
+            self.john.take_damage(5)
+            self.hazard_trapped_turns["john"] -= 1
+            self.add_log(
+                f"HAZARD: John is trapped and loses 5 health. "
+                f"{self.hazard_trapped_turns['john']} turns remain."
+            )
+            if self.hazard_trapped_turns["john"] == 0:
+                self.john.state = "seeking_safety"
+                self.john.action_state = "ready"
+                self.add_log("John has escaped the hazard trap.")
+
+        if trapped_at_start["guardian"] and self.guardian.alive:
+            self.guardian.take_damage(3)
+            self.hazard_trapped_turns["guardian"] -= 1
+            self.add_log(
+                f"HAZARD: T-800 is trapped and loses 3 health. "
+                f"{self.hazard_trapped_turns['guardian']} turns remain."
+            )
+            if self.hazard_trapped_turns["guardian"] == 0:
+                self.guardian.action_state = "ready"
+                self.add_log("T-800 has escaped the hazard trap.")
+
+        # T-1000 is never immobilised, but takes damage on every turn it remains
+        # inside a hazard tile.
+        if self.is_in_hazard(self.t1000):
+            self.t1000.take_damage(5)
+            self.add_log(
+                f"HAZARD: T-1000 takes 5 damage while inside the hazard zone. "
+                f"Remaining health: {self.t1000.health}."
+            )
+
+        # Trap John and T-800 only when they newly enter a hazard tile.
+        for key, agent, name in (
+            ("john", self.john, "John"),
+            ("guardian", self.guardian, "T-800"),
+        ):
+            inside_now = self.is_in_hazard(agent)
+            entered_hazard = inside_now and not self.hazard_inside_previous[key]
+            if entered_hazard and self.hazard_trapped_turns[key] == 0:
+                self.hazard_trapped_turns[key] = 4
+                trapped_at_start[key] = True
+                agent.action_state = "trapped"
+                if key == "john":
+                    agent.state = "trapped"
+                self.add_log(
+                    f"HAZARD: {name} entered the zone and is trapped for 4 turns."
+                )
+            self.hazard_inside_previous[key] = inside_now
+
+        return trapped_at_start
+
     def step_simulation(self):
         if self.outcome is not None:
             return
 
+        trapped_at_start = self.process_agent_hazards()
+        if not self.john.alive or not self.guardian.alive:
+            self.check_outcome()
+            self.record_decision_history()
+            self.update_display()
+            return
+
+        if self.guardian.energy <= 0 or self.guardian_recharging:
+            self.guardian.last_decision = None
         if not self.john.alive or not self.guardian.alive:
             self.check_outcome()
             return
@@ -748,10 +911,15 @@ class SimulationApp:
                         + abs(self.john.position[1] - position[1])
                     ),
                 )
-        john_action = self.john.update(john_threat)
+        if trapped_at_start["john"]:
+            john_action = "trapped"
+        else:
+            john_action = self.john.update(john_threat)
 
         guardian_action = "recharging"
-        if self.guardian.alive:
+        if self.guardian.alive and trapped_at_start["guardian"]:
+            guardian_action = "trapped"
+        elif self.guardian.alive:
             if self.guardian.energy <= 0 or self.guardian_recharging:
                 if not self.guardian_recharging:
                     self.guardian_recharging = True
@@ -784,6 +952,7 @@ class SimulationApp:
             "speed_burst": "T-1000 uses a liquid-metal speed burst.",
             "waiting": "T-1000 is waiting for a reachable route.",
             "recharging": "T-800 is recharging and staying in its current position.",
+            "trapped": "Agent is temporarily trapped in the hazard zone.",
             "eliminated": "T-1000 has been eliminated.",
             "target_eliminated": "T-1000 has lost its target.",
             "moving_to_safety": "John moved towards the safe zone.",
@@ -835,15 +1004,23 @@ class SimulationApp:
 
     def toggle_t1000(self):
         self.pause_simulation()
-        self.t1000.alive = not self.t1000.alive
+
         if self.t1000.alive:
-            self.t1000 = T1000Adversarial(
-                self.environment, self.john, self.guardian
-            )
-            self.add_log("T-1000 adversary activated.")
-        else:
+            self.t1000.alive = False
             self.t1000.action_state = "deactivated"
+            self.t1000.duplicate_positions = []
+            self.t1000.duplicate_turns_remaining = 0
             self.add_log("T-1000 adversary deactivated.")
+        else:
+            if self.t1000.health <= 0:
+                self.t1000.health = self.t1000.max_health
+
+            self.t1000.alive = True
+            self.t1000.action_state = "searching"
+            self.t1000.pursuit_state = "searching"
+            self.t1000.strategy_state = "exploring"
+            self.add_log("T-1000 adversary reactivated.")
+
         self.update_display()
 
     def reset_simulation(self):
@@ -853,6 +1030,8 @@ class SimulationApp:
             self.after_id = None
         self.reset_agents()
         self.guardian_recharging = False
+        self.hazard_trapped_turns = {"john": 0, "guardian": 0}
+        self.hazard_inside_previous = {"john": False, "guardian": False}
         self.outcome = None
         self.last_action = "Simulation reset"
         self.clear_decision_history()
@@ -861,9 +1040,9 @@ class SimulationApp:
         self.event_log.configure(state="disabled")
         for message in (
             "Simulation reset.",
-            "John Connor returned to his starting position.",
-            "T-800 Guardian reactivated.",
-            "T-1000 Adversary reactivated.",
+            f"John Connor randomly spawned at {self.john.position}.",
+            f"T-800 Guardian randomly spawned at {self.guardian.position}.",
+            f"T-1000 Adversary randomly spawned at {self.t1000.position}.",
         ):
             self.add_log(message)
         self.update_display()

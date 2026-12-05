@@ -1,7 +1,8 @@
 import tkinter as tk
 
+
 class GridEnvironment:
-    def __init__(self, rows=20, columns=20, cell_size=30):
+    def __init__(self, rows=30, columns=30, cell_size=26):
         self.rows = rows
         self.columns = columns
         self.cell_size = cell_size
@@ -14,38 +15,59 @@ class GridEnvironment:
         self.create_environment()
 
     def create_environment(self):
-        for row in range(2, 7):
-            for col in range(3, 7):
-                self.terrain[row][col] = "building"
+        building_areas = [
+            (range(2, 8), range(3, 9)),
+            (range(3, 9), range(20, 26)),
+            (range(20, 26), range(2, 8)),
+            (range(20, 26), range(21, 27)),
+            (range(11, 15), range(3, 7)),
+            (range(13, 17), range(23, 27)),
+        ]
 
-        for row in range(3, 8):
-            for col in range(12, 16):
-                self.terrain[row][col] = "building"
+        for row_range, col_range in building_areas:
+            for row in row_range:
+                for col in col_range:
+                    if self.in_bounds(row, col):
+                        self.terrain[row][col] = "building"
 
-        for row in range(12, 16):
-            for col in range(2, 6):
-                self.terrain[row][col] = "building"
-
-        for row in range(13, 18):
-            for col in range(13, 17):
-                self.terrain[row][col] = "building"
+        # Keep the main roads inside the grid, even on smaller test maps.
+        road_row = min(14, self.rows - 1)
+        road_col = min(15, self.columns - 1)
 
         for col in range(self.columns):
-            self.terrain[9][col] = "road"
+            self.terrain[road_row][col] = "road"
 
         for row in range(self.rows):
-            self.terrain[row][9] = "road"
+            self.terrain[row][road_col] = "road"
 
-        for row in range(7, 10):
-            for col in range(16, 19):
-                self.terrain[row][col] = "restricted"
+        restricted_areas = [
+            (range(8, 12), range(24, 28)),
+            (range(17, 20), range(10, 14)),
+        ]
 
-        for row in range(15, 18):
-            for col in range(7, 10):
-                self.terrain[row][col] = "hazard"
+        for row_range, col_range in restricted_areas:
+            for row in row_range:
+                for col in col_range:
+                    if self.in_bounds(row, col):
+                        self.terrain[row][col] = "restricted"
 
-        for row in range(1, 4):
-            for col in range(17, 19):
+        hazard_areas = [
+            (range(24, 28), range(11, 16)),
+            (range(8, 11), range(9, 13)),
+        ]
+
+        for row_range, col_range in hazard_areas:
+            for row in row_range:
+                for col in col_range:
+                    if self.in_bounds(row, col):
+                        self.terrain[row][col] = "hazard"
+
+        # Anchor the safe zone near the upper-right corner at any map size.
+        safe_start_col = max(0, self.columns - 4)
+        safe_end_col = min(self.columns, safe_start_col + 3)
+
+        for row in range(1, min(4, self.rows)):
+            for col in range(safe_start_col, safe_end_col):
                 self.terrain[row][col] = "safe"
 
     def in_bounds(self, row, col):
@@ -75,13 +97,7 @@ class GridEnvironment:
         return distance == 1
 
     def get_neighbours(self, row, col):
-        directions = [
-            (-1, 0),
-            (1, 0),
-            (0, -1),
-            (0, 1)
-        ]
-
+        directions = [(-1, 0), (1, 0), (0, -1), (0, 1)]
         neighbours = []
 
         for row_change, col_change in directions:
@@ -106,7 +122,7 @@ class GridEnvironment:
             "building": "#455A64",
             "restricted": "#C65D5D",
             "hazard": "#E5A83B",
-            "safe": "#77BFA3"
+            "safe": "#77BFA3",
         }
 
         for row in range(self.rows):
@@ -115,32 +131,24 @@ class GridEnvironment:
                 y1 = row * self.cell_size
                 x2 = x1 + self.cell_size
                 y2 = y1 + self.cell_size
-
                 terrain_type = self.terrain[row][col]
 
                 canvas.create_rectangle(
-                    x1,
-                    y1,
-                    x2,
-                    y2,
+                    x1, y1, x2, y2,
                     fill=colors[terrain_type],
-                    outline="#B0B0B0"
+                    outline="#AAB7B8"
                 )
 
 
 if __name__ == "__main__":
     root = tk.Tk()
     root.title("Terminator 2 Simulation Environment")
-
     environment = GridEnvironment()
-
     canvas = tk.Canvas(
         root,
         width=environment.columns * environment.cell_size,
         height=environment.rows * environment.cell_size
     )
-
     canvas.pack(padx=10, pady=10)
     environment.draw(canvas)
-
     root.mainloop()

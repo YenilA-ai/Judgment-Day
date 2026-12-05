@@ -11,8 +11,8 @@ class T1000Adversarial:
         self.guardian = guardian
         self.position = start_position
 
-        self.health = 150
-        self.max_health = 150
+        self.health = 170
+        self.max_health = 170
         self.alive = True
 
         self.movement_capability = 1
