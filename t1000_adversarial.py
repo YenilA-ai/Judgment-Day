@@ -1,5 +1,7 @@
 from collections import deque
 
+from decision_engine import DecisionEngine
+
 
 class T1000Adversarial:
     def __init__(self, environment, john, guardian=None,
@@ -35,29 +37,24 @@ class T1000Adversarial:
         self.attack_range = 1
         self.attack_damage = 10
 
-        # Liquid-metal regeneration
         self.regeneration_amount = 3
         self.regeneration_interval = 3
         self.regeneration_counter = 0
 
-        # Mimicry camouflage
         self.camouflage_duration = 3
         self.camouflage_turns_remaining = 0
         self.camouflage_cooldown = 0
         self.camouflage_cooldown_length = 8
         self.camouflaged = False
 
-        # Short liquid-metal movement burst
         self.speed_burst_cooldown = 0
         self.speed_burst_cooldown_length = 5
         self.speed_burst_distance = 2
 
-        # Morphing strike against the guardian
         self.morph_strike_damage = 25
         self.morph_strike_cooldown = 0
         self.morph_strike_cooldown_length = 4
 
-        # Liquid-metal duplication decoys
         self.duplicate_positions = []
         self.duplicate_duration = 4
         self.duplicate_turns_remaining = 0
@@ -66,6 +63,9 @@ class T1000Adversarial:
         self.duplicate_count = 2
 
         self.ability_events = []
+
+        self.decision_engine = DecisionEngine()
+        self.last_decision = None
 
         if not self.environment.is_walkable(*self.position):
             raise ValueError("T-1000 starting position is not walkable")
@@ -76,6 +76,11 @@ class T1000Adversarial:
 
     def calculate_distance(self, first, second):
         return abs(first[0] - second[0]) + abs(first[1] - second[1])
+
+    def record_performance_metric(self, metric_name, value=1):
+        self.decision_engine.record_metric(
+            "T-1000 Adversary", metric_name, value
+        )
 
     def _advance_ability_cooldowns(self):
         if self.camouflage_cooldown > 0:
@@ -118,6 +123,8 @@ class T1000Adversarial:
             self.ability_events.append(
                 f"T-1000 liquid-metal regeneration restored {restored} health."
             )
+            self.record_performance_metric("regeneration_events")
+            self.record_performance_metric("health_regenerated", restored)
             return True
         return False
 
@@ -142,6 +149,7 @@ class T1000Adversarial:
         self.ability_events.append(
             "T-1000 activated liquid-metal mimicry camouflage."
         )
+        self.record_performance_metric("camouflage_activations")
         return True
 
     def activate_duplication(self):
@@ -192,6 +200,10 @@ class T1000Adversarial:
         self.ability_events.append(
             f"T-1000 created {len(self.duplicate_positions)} liquid-metal duplicates as decoys."
         )
+        self.record_performance_metric("duplication_activations")
+        self.record_performance_metric(
+            "duplicates_created", len(self.duplicate_positions)
+        )
         return True
 
     def get_decoy_positions(self):
@@ -217,7 +229,13 @@ class T1000Adversarial:
                 self.detected_agents.append(self.guardian)
                 guardian_detected = True
 
-        return self.current_target is not None, guardian_detected
+        john_detected = self.current_target is not None
+        self.record_performance_metric("john_detection", int(john_detected))
+        self.record_performance_metric(
+            "guardian_detection", int(guardian_detected)
+        )
+        self.record_performance_metric("detected_agent_count", len(self.detected_agents))
+        return john_detected, guardian_detected
 
     def get_blocked_positions(self):
         blocked = set()
@@ -364,20 +382,136 @@ class T1000Adversarial:
         self.strategy_state = "direct_pursuit"
         self.action_state = "pursuing"
 
+    def evaluate_pursuit_options(self):
+        options = []
+        if not self.john.alive:
+            return options
+
+        blocked = self.get_blocked_positions()
+
+        for target in self.environment.get_neighbours(*self.john.position):
+            if target in blocked:
+                continue
+
+            path = self.find_path(target, blocked)
+            if not path:
+                continue
+
+            guardian_distance = 0
+            if self.guardian is not None and self.guardian.alive:
+                guardian_distance = self.calculate_distance(
+                    target, self.guardian.position
+                )
+
+            backtrack_penalty = (
+                1 if self.last_position is not None and path[0] == self.last_position
+                else 0
+            )
+            visit_penalty = self.visit_counts.get(target, 0)
+
+            score = (
+                1000
+                - len(path) * 20
+                + guardian_distance * 3
+                - visit_penalty * 10
+                - backtrack_penalty * 15
+            )
+
+            options.append({
+                "action": target,
+                "score": score,
+                "reason": (
+                    f"Pursue John using a route of {len(path)} steps. "
+                    f"Guardian separation: {guardian_distance}, "
+                    f"previously visited: {visit_penalty} times."
+                )
+            })
+
+        return options
+
+    def evaluate_search_options(self):
+        blocked = self.get_blocked_positions()
+        reachable = self.find_reachable_positions(blocked)
+        options = []
+
+        for position, path in reachable.items():
+            if position == self.position:
+                continue
+
+            visit_penalty = self.visit_counts.get(position, 0)
+            backtrack_penalty = (
+                1 if self.last_position is not None and path
+                and path[0] == self.last_position else 0
+            )
+
+            score = (
+                100
+                + len(path)
+                - visit_penalty * 20
+                - backtrack_penalty * 10
+            )
+
+            options.append({
+                "action": position,
+                "score": score,
+                "reason": (
+                    f"Explore a reachable position. Route length: {len(path)}, "
+                    f"visit count: {visit_penalty}."
+                )
+            })
+
+        return options
+
     def decide_action(self):
         if not self.alive:
             self.action_state = "eliminated"
+            self.last_decision = None
             return None
+
         if not self.john.alive:
             self.action_state = "target_eliminated"
+            self.last_decision = None
             return None
-        if self.calculate_distance(self.position, self.john.position) <= self.attack_range:
+
+        if self.calculate_distance(
+            self.position, self.john.position
+        ) <= self.attack_range:
+            options = [{
+                "action": self.position,
+                "score": 2000,
+                "reason": "John is within attack range."
+            }]
+            self.last_decision = self.decision_engine.select_action(
+                "T-1000 Adversary", options
+            )
             self.action_state = "attacking"
-            return self.position
+            return self.last_decision["action"]
+
         if self.current_target is not None:
+            options = self.evaluate_pursuit_options()
+            if not options:
+                self.action_state = "replanning"
+                self.last_decision = None
+                return None
+
+            self.last_decision = self.decision_engine.select_action(
+                "T-1000 Adversary", options
+            )
             self.action_state = "pursuing"
-            return self.john.position
-        return self.choose_search_target()
+            return self.last_decision["action"]
+
+        options = self.evaluate_search_options()
+        if not options:
+            self.action_state = "waiting"
+            self.last_decision = None
+            return None
+
+        self.last_decision = self.decision_engine.select_action(
+            "T-1000 Adversary", options
+        )
+        self.action_state = "searching"
+        self.search_target = self.last_decision["action"]
+        return self.last_decision["action"]
 
     def move(self, target_position):
         if not self.alive or target_position is None:
@@ -398,6 +532,15 @@ class T1000Adversarial:
         self.visited_positions.add(self.position)
         self.visit_counts[self.position] = self.visit_counts.get(self.position, 0) + 1
         self.stuck_steps = 0
+        self.record_performance_metric("successful_moves")
+        if self.current_target is not None:
+            self.record_performance_metric("pursuit_moves")
+        else:
+            self.record_performance_metric("search_moves")
+        self.record_performance_metric(
+            "distance_to_john",
+            self.calculate_distance(self.position, self.john.position)
+        )
         return True
 
     def _move_along_path(self, path, maximum_steps=1):
@@ -415,7 +558,9 @@ class T1000Adversarial:
         self.ability_events.append(
             "T-1000 used a liquid-metal speed burst to close the distance."
         )
-        self._move_along_path(path, self.speed_burst_distance)
+        moved = self._move_along_path(path, self.speed_burst_distance)
+        self.record_performance_metric("speed_burst_activations")
+        self.record_performance_metric("speed_burst_cells_moved", moved)
         return True
 
     def use_morphing_strike(self):
@@ -425,6 +570,10 @@ class T1000Adversarial:
         self.ability_events.append(
             "T-1000 formed a hardened liquid-metal striking limb."
         )
+        self.record_performance_metric("morphing_strike_activations")
+        self.record_performance_metric(
+            "morphing_strike_damage_available", self.morph_strike_damage
+        )
         return self.morph_strike_damage, True
 
     def attack(self):
@@ -433,6 +582,8 @@ class T1000Adversarial:
         distance = self.calculate_distance(self.position, self.john.position)
         if distance <= self.attack_range:
             self.john.take_damage(self.attack_damage)
+            self.record_performance_metric("successful_attacks")
+            self.record_performance_metric("damage_dealt_to_john", self.attack_damage)
             self.action_state = "attacking"
             self.camouflaged = False
             self.camouflage_turns_remaining = 0
@@ -442,15 +593,23 @@ class T1000Adversarial:
     def update(self):
         if not self.alive:
             self.action_state = "eliminated"
+            self.last_decision = None
             return "eliminated"
+
         if not self.john.alive:
             self.action_state = "target_eliminated"
+            self.last_decision = None
             return "target_eliminated"
 
         self.ability_events = []
         self._advance_ability_cooldowns()
         self.regenerate()
 
+        self.record_performance_metric("health_remaining", self.health)
+        self.record_performance_metric(
+            "distance_to_john",
+            self.calculate_distance(self.position, self.john.position)
+        )
         john_detected, guardian_detected = self.perceive()
         self.choose_strategy(guardian_detected)
 
@@ -460,28 +619,39 @@ class T1000Adversarial:
             self.activate_camouflage(guardian_detected)
 
             if self.attack():
+                self.last_decision = self.decision_engine.select_action(
+                    "T-1000 Adversary",
+                    [{
+                        "action": self.position,
+                        "score": 2000,
+                        "reason": "John is within attack range."
+                    }]
+                )
                 return "attacking"
 
-            path = self.find_pursuit_path()
+            target = self.decide_action()
+            if target is None:
+                self.action_state = "replanning"
+                self.stuck_steps += 1
+                return "replanning"
+
+            path = self.find_path(target, self.get_blocked_positions())
             if not path:
                 self.action_state = "replanning"
                 self.stuck_steps += 1
                 return "replanning"
 
-            if self.speed_burst_cooldown == 0 and len(path) >= 2:
-                self.activate_speed_burst(path)
-                self.action_state = "speed_burst"
-                return "speed_burst"
-
+            # Normal pursuit advances one cell per simulation step.
+            # The speed-burst ability remains available as a separate action.
             if self.move(path[0]):
-                self.action_state = "camouflaged" if self.camouflaged else self.action_state
-                return self.action_state
+                self.action_state = "pursuing"
+                return "pursuing"
 
             self.action_state = "replanning"
             self.stuck_steps += 1
             return "replanning"
 
-        target = self.choose_search_target()
+        target = self.decide_action()
         if target is None:
             self.action_state = "waiting"
             return "waiting"
@@ -507,7 +677,11 @@ class T1000Adversarial:
     def take_damage(self, amount):
         if amount <= 0 or not self.alive:
             return
+        previous_health = self.health
         self.health = max(0, self.health - amount)
+        actual_damage = previous_health - self.health
+        self.record_performance_metric("damage_received", actual_damage)
+        self.record_performance_metric("damage_events")
         self.regeneration_counter = 0
         if self.health == 0:
             self.alive = False

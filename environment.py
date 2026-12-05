@@ -1,6 +1,4 @@
-
 import tkinter as tk
-
 
 class GridEnvironment:
     def __init__(self, rows=20, columns=20, cell_size=30):

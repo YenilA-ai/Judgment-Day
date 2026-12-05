@@ -14,6 +14,7 @@ class TestThreat:
 
 class SimulationApp:
     COLORS = {
+
         "background": "#101820", "header": "#172635",
         "panel": "#203246", "text": "#DCE6F0",
         "white": "#FFFFFF", "blue": "#6FA8DC",
@@ -22,21 +23,40 @@ class SimulationApp:
         "john": "#39B6E8", "guardian": "#A78BFA", "t1000": "#E74C3C",
     }
 
+    WINDOW_WIDTH = 1400
+    WINDOW_HEIGHT = 950
+
+    MIN_WINDOW_WIDTH = 1200
+    MIN_WINDOW_HEIGHT = 800
+
+    SIDE_PANEL_WIDTH = 420
+    SIDE_PANEL_POSITION = "right"
+
+    PROGRESS_BAR_WIDTH = 350
+
+    # MAP SETTINGS
+    MAP_CELL_SIZE = 34
+
     def __init__(self, root):
         self.root = root
         self.root.title("Terminator 2: Judgment Day")
-        self.root.geometry("1280x900")
-        self.root.minsize(1150, 780)
+        self.root.geometry(
+            f"{self.WINDOW_WIDTH}x{self.WINDOW_HEIGHT}"
+        )
+        self.root.minsize(
+            self.MIN_WINDOW_WIDTH,
+            self.MIN_WINDOW_HEIGHT
+        )
         self.root.configure(bg=self.COLORS["background"])
-
-        self.cell_size = 28
+        self.cell_size = self.MAP_CELL_SIZE
         self.reset_agents()
         self.guardian_recharging = False
+        self.simulation_step = 0
+        self.decision_history = []
         self.running = False
         self.after_id = None
         self.outcome = None
         self.last_action = "Simulation ready"
-
         self.build_interface()
         self.update_display()
         for message in (
@@ -88,11 +108,19 @@ class SimulationApp:
             height=self.environment.rows * self.cell_size,
             bg=self.COLORS["background"], highlightthickness=0,
         )
-        self.canvas.pack(padx=12, pady=(0, 10))
+        self.canvas.pack(padx=12, pady=(0, 8))
+        self.create_decision_monitor(map_panel)
+        self.create_decision_history_panel(map_panel)
         self.create_terrain_legend(map_panel)
 
-        side = self.frame(main, width=340)
-        side.pack(side="right", fill="y")
+        side = self.frame(
+            main,
+            width=self.SIDE_PANEL_WIDTH
+        )
+        side.pack(
+            side=self.SIDE_PANEL_POSITION,
+            fill="y"
+        )
         side.pack_propagate(False)
         self.create_agent_panel(side)
         self.create_guardian_panel(side)
@@ -149,9 +177,33 @@ class SimulationApp:
         return widget
 
     def create_progress(self, parent, attribute):
-        canvas = tk.Canvas(parent, width=280, height=12, bg="#34495E", highlightthickness=0)
+        canvas = tk.Canvas(
+            parent,
+            width=self.PROGRESS_BAR_WIDTH,
+            height=12,
+            bg="#34495E",
+            highlightthickness=0
+        )
         canvas.pack(anchor="w")
         setattr(self, attribute, canvas)
+
+    def draw_bar(self, canvas, value, maximum, color):
+        canvas.delete("all")
+
+        if maximum > 0:
+            available_width = canvas.winfo_width()
+            if available_width <= 1:
+                available_width = self.PROGRESS_BAR_WIDTH
+
+            width = available_width * max(
+                0, min(1, value / maximum)
+            )
+
+            canvas.create_rectangle(
+                0, 0, width, 12,
+                fill=color,
+                outline=""
+            )
 
     def create_agent_panel(self, parent):
         panel = self.section(parent, "HUMAN AGENT", pady=10)
@@ -203,6 +255,224 @@ class SimulationApp:
         ):
             self.create_value_label(panel, attr, text, pady=1)
 
+    def create_decision_monitor(self, parent):
+        panel = self.section(
+            parent,
+            "AI DECISION MONITOR AND PERFORMANCE",
+            color="blue",
+            padx=10,
+            pady=6
+        )
+
+        cards = self.frame(panel)
+        cards.pack(fill="x", expand=True, pady=(5, 0))
+
+        self.john_decision_label = self.label(
+            cards,
+            "JOHN CONNOR\\nWaiting for decision",
+            size=8,
+            wraplength=360,
+            justify="left"
+        )
+        self.john_decision_label.grid(
+            row=0, column=0, sticky="nw", padx=(0, 12), pady=2
+        )
+
+        self.guardian_decision_label = self.label(
+            cards,
+            "T-800 GUARDIAN\\nWaiting for decision",
+            size=8,
+            wraplength=360,
+            justify="left"
+        )
+        self.guardian_decision_label.grid(
+            row=0, column=1, sticky="nw", padx=12, pady=2
+        )
+
+        self.t1000_decision_label = self.label(
+            cards,
+            "T-1000 ADVERSARY\\nWaiting for decision",
+            size=8,
+            wraplength=360,
+            justify="left"
+        )
+        self.t1000_decision_label.grid(
+            row=0, column=2, sticky="nw", padx=(12, 0), pady=2
+        )
+
+        for column in range(3):
+            cards.grid_columnconfigure(column, weight=1)
+
+    def create_decision_history_panel(self, parent):
+        panel = self.section(
+            parent,
+            "AI DECISION HISTORY",
+            color="blue",
+            padx=10,
+            pady=5
+        )
+
+        history_frame = self.frame(panel, self.COLORS["background"])
+        history_frame.pack(fill="x", expand=True, pady=(4, 0))
+
+        scrollbar = tk.Scrollbar(history_frame)
+        scrollbar.pack(side="right", fill="y")
+
+        self.decision_history_text = tk.Text(
+            history_frame,
+            height=5,
+            bg=self.COLORS["background"],
+            fg=self.COLORS["text"],
+            font=("Consolas", 8),
+            relief="flat",
+            wrap="word",
+            state="disabled",
+            yscrollcommand=scrollbar.set
+        )
+        self.decision_history_text.pack(
+            side="left",
+            fill="both",
+            expand=True
+        )
+        scrollbar.config(command=self.decision_history_text.yview)
+
+        self.decision_history_text.configure(state="normal")
+        self.decision_history_text.insert(
+            "end",
+            "Decision history will appear here after the simulation starts."
+        )
+        self.decision_history_text.configure(state="disabled")
+
+    def record_decision_history(self):
+        self.simulation_step += 1
+
+        agents = (
+            ("JOHN", self.john, self.john.state),
+            ("T-800", self.guardian, self.guardian.action_state),
+            ("T-1000", self.t1000, self.t1000.action_state),
+        )
+
+        for name, agent, fallback_action in agents:
+            decision = getattr(agent, "last_decision", None)
+
+            if isinstance(decision, dict):
+                action = decision.get("action", fallback_action)
+                score = decision.get("score", "N/A")
+                reason = decision.get("reason", "No reason recorded.")
+            else:
+                action = fallback_action
+                score = "N/A"
+                reason = "This agent did not provide a scored decision."
+
+            entry = (
+                f"Step {self.simulation_step:03d} | {name} | "
+                f"Action: {action} | Score: {score} | Reason: {reason}"
+            )
+            self.decision_history.append(entry)
+
+        self.decision_history = self.decision_history[-60:]
+
+        self.decision_history_text.configure(state="normal")
+        self.decision_history_text.delete("1.0", "end")
+        self.decision_history_text.insert(
+            "end",
+            "\n".join(self.decision_history)
+        )
+        self.decision_history_text.see("end")
+        self.decision_history_text.configure(state="disabled")
+
+    def clear_decision_history(self):
+        self.simulation_step = 0
+        self.decision_history.clear()
+
+        self.decision_history_text.configure(state="normal")
+        self.decision_history_text.delete("1.0", "end")
+        self.decision_history_text.insert(
+            "end",
+            "Decision history will appear here after the simulation starts."
+        )
+        self.decision_history_text.configure(state="disabled")
+
+    @staticmethod
+    def format_performance_summary(agent, agent_name):
+        engine = getattr(agent, "decision_engine", None)
+        if engine is None:
+            return "Performance: Evaluation data unavailable."
+
+        summary = engine.get_evaluation_summary(agent_name)
+        if summary is None:
+            return "Performance: No decisions recorded yet."
+
+        action_counts = summary.get("action_counts", {})
+        if action_counts:
+            action_text = ", ".join(
+                f"{action}: {count}"
+                for action, count in action_counts.items()
+            )
+        else:
+            action_text = "No actions recorded"
+
+        metrics = summary.get("metrics", {})
+        if metrics:
+            visible_metrics = list(metrics.items())[:4]
+            metric_text = ", ".join(
+                f"{name.replace('_', ' ')}: {value:.1f}"
+                for name, value in visible_metrics
+            )
+            remaining = len(metrics) - len(visible_metrics)
+            if remaining > 0:
+                metric_text += f", +{remaining} more"
+        else:
+            metric_text = "No extra metrics recorded"
+
+        return (
+            f"Performance: {summary['total_decisions']} decisions | "
+            f"Average score: {summary['average_score']}\n"
+            f"Actions: {action_text}\n"
+            f"Metrics: {metric_text}"
+        )
+
+    @staticmethod
+    def format_decision(agent, fallback_action, agent_name):
+        decision = getattr(agent, "last_decision", None)
+
+        if not isinstance(decision, dict):
+            decision_text = (
+                f"Action: {fallback_action}. "
+                "Detailed decision score and reasoning are not available "
+                "from this agent yet."
+            )
+        else:
+            action = decision.get("action", fallback_action)
+            score = decision.get("score", "N/A")
+            reason = decision.get("reason", "No reason recorded.")
+            decision_text = (
+                f"Action: {action} | Score: {score}\n"
+                f"Reason: {reason}"
+            )
+
+        performance_text = SimulationApp.format_performance_summary(
+            agent, agent_name
+        )
+        return f"{decision_text}\n{performance_text}"
+
+    def update_decision_monitor(self):
+        self.john_decision_label.config(
+            text="JOHN CONNOR\n" + self.format_decision(
+                self.john, self.john.state, "John Connor"
+            )
+        )
+        self.guardian_decision_label.config(
+            text="T-800 GUARDIAN\n" + self.format_decision(
+                self.guardian, self.guardian.action_state, "T-800 Guardian"
+            )
+        )
+        self.t1000_decision_label.config(
+            text="T-1000 ADVERSARY\n" + self.format_decision(
+                self.t1000, self.t1000.action_state, "T-1000 Adversary"
+            )
+        )
+
     def create_control_panel(self, parent):
         panel = self.section(parent, "SIMULATION CONTROLS", pady=10)
         buttons = (
@@ -244,9 +514,18 @@ class SimulationApp:
         row, col = position
         x = col * self.cell_size + self.cell_size // 2
         y = row * self.cell_size + self.cell_size // 2
-        self.canvas.create_oval(x - 11, y - 11, x + 11, y + 11,
-                                fill=color, outline="white", width=2)
-        self.canvas.create_text(x, y, text=marker, fill="white", font=("Arial", 8, "bold"))
+        marker_radius = max(11, int(self.cell_size * 0.38))
+        marker_font_size = max(8, int(self.cell_size * 0.29))
+
+        self.canvas.create_oval(
+            x - marker_radius, y - marker_radius,
+            x + marker_radius, y + marker_radius,
+            fill=color, outline="white", width=2
+        )
+        self.canvas.create_text(
+            x, y, text=marker, fill="white",
+            font=("Arial", marker_font_size, "bold")
+        )
 
     def draw_map(self):
         self.canvas.delete("all")
@@ -277,12 +556,6 @@ class SimulationApp:
     @staticmethod
     def health_color(value, high, medium):
         return "#43B581" if value > high else "#E5A83B" if value > medium else "#E74C3C"
-
-    def draw_bar(self, canvas, value, maximum, color):
-        canvas.delete("all")
-        if maximum > 0:
-            width = 280 * max(0, min(1, value / maximum))
-            canvas.create_rectangle(0, 0, width, 12, fill=color, outline="")
 
     @staticmethod
     def display_state(value):
@@ -393,6 +666,7 @@ class SimulationApp:
         else:
             status, color = "PAUSED", "#77BFA3"
         self.footer_status.config(text=status, fg=color)
+        self.update_decision_monitor()
 
     def show_outcome(self, message):
         if self.outcome is not None:
@@ -527,6 +801,7 @@ class SimulationApp:
         for ability_event in self.t1000.ability_events:
             self.add_log(ability_event)
 
+        self.record_decision_history()
         self.update_display()
         self.check_outcome()
 
@@ -580,6 +855,7 @@ class SimulationApp:
         self.guardian_recharging = False
         self.outcome = None
         self.last_action = "Simulation reset"
+        self.clear_decision_history()
         self.event_log.configure(state="normal")
         self.event_log.delete("1.0", "end")
         self.event_log.configure(state="disabled")
