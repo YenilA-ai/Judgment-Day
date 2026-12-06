@@ -53,6 +53,11 @@ class SimulationApp:
         self.reset_agents()
         self.guardian_recharging = False
         self.simulation_step = 0
+        self.simulation_duration_steps = 0
+        self.john_survival_steps = 0
+        self.encounter_count = 0
+        self.successful_evasions = 0
+        self.john_was_detecting_t1000 = False
         self.hazard_trapped_turns = {"john": 0, "guardian": 0}
         self.hazard_inside_previous = {"john": False, "guardian": False}
         self.decision_history = []
@@ -201,6 +206,30 @@ class SimulationApp:
         )
         self.footer_status = self.label(footer, "READY", color="green", size=8, bold=True)
         self.footer_status.pack(side="left")
+        self.step_counter_label = self.label(
+            footer, "STEP: 000", color="white", size=8, bold=True
+        )
+        self.step_counter_label.pack(side="right", padx=15)
+        self.survival_time_label = self.label(
+            footer, "JOHN SURVIVAL: 000 TURNS",
+            color="green", size=8, bold=True
+        )
+        self.survival_time_label.pack(side="right", padx=12)
+        self.duration_label = self.label(
+            footer, "DURATION: 000 TURNS",
+            color="white", size=8, bold=True
+        )
+        self.duration_label.pack(side="right", padx=12)
+        self.encounter_label = self.label(
+            footer, "ENCOUNTERS: 0",
+            color="white", size=8, bold=True
+        )
+        self.encounter_label.pack(side="right", padx=12)
+        self.evasion_label = self.label(
+            footer, "EVASIONS: 0",
+            color="white", size=8, bold=True
+        )
+        self.evasion_label.pack(side="right", padx=12)
 
     def create_terrain_legend(self, parent):
         panel = self.frame(parent, padx=10, pady=8)
@@ -412,8 +441,6 @@ class SimulationApp:
         self.decision_history_text.configure(state="disabled")
 
     def record_decision_history(self):
-        self.simulation_step += 1
-
         agents = (
             ("JOHN", self.john, self.john.state),
             ("T-800", self.guardian, self.guardian.action_state),
@@ -752,6 +779,17 @@ class SimulationApp:
         else:
             status, color = "PAUSED", "#77BFA3"
         self.footer_status.config(text=status, fg=color)
+        self.step_counter_label.config(
+            text=f"STEP: {self.simulation_step:03d}"
+        )
+        self.duration_label.config(
+            text=f"DURATION: {self.simulation_duration_steps:03d} TURNS"
+        )
+        self.survival_time_label.config(
+            text=f"JOHN SURVIVAL: {self.john_survival_steps:03d} TURNS"
+        )
+        self.encounter_label.config(text=f"ENCOUNTERS: {self.encounter_count}")
+        self.evasion_label.config(text=f"EVASIONS: {self.successful_evasions}")
         self.update_decision_monitor()
 
     def show_outcome(self, message):
@@ -786,6 +824,30 @@ class SimulationApp:
             return True
 
         return False
+
+    def update_encounter_metrics(self):
+        # Use John's actual AI perception result rather than estimating detection
+        # from distance. This keeps the metrics consistent with the agent panel.
+        threat_detected = (
+            self.john.alive
+            and self.t1000.alive
+            and self.john.detected_threat is not None
+        )
+
+        if threat_detected and not self.john_was_detecting_t1000:
+            self.encounter_count += 1
+            self.add_log("ENCOUNTER: John detected a threat.")
+
+        elif (
+            self.john_was_detecting_t1000
+            and not threat_detected
+            and self.john.alive
+            and self.t1000.alive
+        ):
+            self.successful_evasions += 1
+            self.add_log("EVASION: John is no longer detecting the threat.")
+
+        self.john_was_detecting_t1000 = threat_detected
 
     def resolve_combat(self):
         if not self.guardian.alive or not self.t1000.alive:
@@ -884,6 +946,11 @@ class SimulationApp:
         if self.outcome is not None:
             return
 
+        self.simulation_step += 1
+        self.simulation_duration_steps += 1
+        if self.john.alive:
+            self.john_survival_steps += 1
+
         trapped_at_start = self.process_agent_hazards()
         if not self.john.alive or not self.guardian.alive:
             self.check_outcome()
@@ -941,6 +1008,7 @@ class SimulationApp:
                 )
 
         self.resolve_combat()
+        self.update_encounter_metrics()
 
         messages = {
             "searching": "T-1000 is searching the environment for John.",
@@ -1030,6 +1098,12 @@ class SimulationApp:
             self.after_id = None
         self.reset_agents()
         self.guardian_recharging = False
+        self.simulation_step = 0
+        self.simulation_duration_steps = 0
+        self.john_survival_steps = 0
+        self.encounter_count = 0
+        self.successful_evasions = 0
+        self.john_was_detecting_t1000 = False
         self.hazard_trapped_turns = {"john": 0, "guardian": 0}
         self.hazard_inside_previous = {"john": False, "guardian": False}
         self.outcome = None

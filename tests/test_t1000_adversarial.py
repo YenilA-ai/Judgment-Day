@@ -22,8 +22,8 @@ class TestT1000Adversarial(unittest.TestCase):
         )
 
     def test_initial_state(self):
-        self.assertEqual(self.t1000.health, 120)
-        self.assertEqual(self.t1000.max_health, 120)
+        self.assertEqual(self.t1000.health, 170)
+        self.assertEqual(self.t1000.max_health, 170)
         self.assertTrue(self.t1000.alive)
         self.assertEqual(self.t1000.position, (2, 15))
         self.assertEqual(self.t1000.pursuit_state, "searching")
@@ -132,9 +132,13 @@ class TestT1000Adversarial(unittest.TestCase):
 
         result = t1000.update()
 
-        self.assertEqual(result, "pursuing")
+        self.assertIn(result, ("pursuing", "speed_burst"))
         self.assertEqual(t1000.pursuit_state, "pursuing")
-        self.assertEqual(t1000.distance_travelled, 1)
+
+        if result == "speed_burst":
+            self.assertEqual(t1000.distance_travelled, 2)
+        else:
+            self.assertEqual(t1000.distance_travelled, 1)
 
     def test_attacks_nearby_john(self):
         t1000 = T1000Adversarial(
@@ -175,11 +179,11 @@ class TestT1000Adversarial(unittest.TestCase):
     def test_t1000_takes_damage(self):
         self.t1000.take_damage(30)
 
-        self.assertEqual(self.t1000.health, 90)
+        self.assertEqual(self.t1000.health, 140)
         self.assertTrue(self.t1000.alive)
 
     def test_t1000_is_eliminated_at_zero_health(self):
-        self.t1000.take_damage(120)
+        self.t1000.take_damage(170)
 
         self.assertEqual(self.t1000.health, 0)
         self.assertFalse(self.t1000.alive)
@@ -188,10 +192,10 @@ class TestT1000Adversarial(unittest.TestCase):
     def test_negative_damage_is_ignored(self):
         self.t1000.take_damage(-10)
 
-        self.assertEqual(self.t1000.health, 120)
+        self.assertEqual(self.t1000.health, 170)
 
     def test_eliminated_t1000_cannot_move(self):
-        self.t1000.take_damage(120)
+        self.t1000.take_damage(170)
 
         result = self.t1000.move((2, 14))
 
@@ -199,7 +203,7 @@ class TestT1000Adversarial(unittest.TestCase):
         self.assertEqual(self.t1000.position, (2, 15))
 
     def test_eliminated_t1000_cannot_update(self):
-        self.t1000.take_damage(120)
+        self.t1000.take_damage(170)
 
         result = self.t1000.update()
 

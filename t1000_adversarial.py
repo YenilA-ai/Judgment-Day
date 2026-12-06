@@ -2,7 +2,6 @@ from collections import deque
 
 from decision_engine import DecisionEngine
 
-
 class T1000Adversarial:
     def __init__(self, environment, john, guardian=None,
                  start_position=(2, 15)):
